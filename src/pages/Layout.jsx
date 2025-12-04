@@ -1,5 +1,4 @@
 
-
 import React from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Home, Search, User, Store, MapPin } from "lucide-react";
@@ -64,6 +63,7 @@ function LayoutContent({ children, currentPageName }) {
         const orders = await base44.entities.Order.list();
         const vendorOpenOrders = orders.filter(order => 
           order.status !== 'completed' && 
+          order.status !== 'cancelled' &&
           order.items.some(item => item.vendor_name === userVendor.name)
         );
         
@@ -447,4 +447,3 @@ function LayoutContent({ children, currentPageName }) {
 export default function Layout({ children, currentPageName }) {
   return <LayoutContent children={children} currentPageName={currentPageName} />;
 }
-

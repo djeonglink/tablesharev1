@@ -1,4 +1,3 @@
-
 import React, { useState, useEffect } from "react";
 import { useCart } from "../components/cart/CartContext";
 import { base44 } from "@/api/base44Client";
@@ -8,17 +7,17 @@ import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Link } from "react-router-dom";
 import { createPageUrl } from "@/utils";
-import { ArrowLeft, CreditCard, Smartphone, Lock, CheckCircle, Loader2, Truck, Store, AlertCircle } from "lucide-react";
+import { ArrowLeft, CreditCard, Smartphone, Lock, CheckCircle, Loader2, Truck, Store, AlertCircle, AlertTriangle } from "lucide-react";
 import { motion } from "framer-motion";
 import PickupTimeSelector from "../components/checkout/PickupTimeSelector";
-import { Badge } from "@/components/ui/badge"; // Import Badge component
+import { Badge } from "@/components/ui/badge";
 
 export default function Checkout() {
   const { cartItems, getCartTotal, clearCart } = useCart();
   const [paymentMethod, setPaymentMethod] = useState("card");
-  const [deliveryMethod, setDeliveryMethod] = useState("pickup");
   const [isProcessing, setIsProcessing] = useState(false);
   const [orderComplete, setOrderComplete] = useState(false);
   const [refreshedCartItems, setRefreshedCartItems] = useState([]);
@@ -36,6 +35,8 @@ export default function Checkout() {
     cardCvc: "",
   });
   const [pickupTimes, setPickupTimes] = useState({});
+  const [showAllergenDialog, setShowAllergenDialog] = useState(false);
+  const [pendingPaymentType, setPendingPaymentType] = useState(null);
 
   // Refresh cart items with latest product data (including availability_schedule)
   useEffect(() => {
@@ -82,9 +83,20 @@ export default function Checkout() {
   const total = subtotal + tax;
 
   // Check if all pickup times are selected
-  const allPickupTimesSelected = deliveryMethod === "pickup" 
-    ? refreshedCartItems.every((item, idx) => pickupTimes[idx])
-    : true;
+  const allPickupTimesSelected = refreshedCartItems.every((item, idx) => pickupTimes[idx]);
+
+  // Check if all required contact info is filled
+  const isContactInfoComplete = formData.email?.trim() && formData.fullName?.trim() && formData.phone?.trim();
+
+  // Check if card info is complete (only required if card payment selected)
+  const isCardInfoComplete = paymentMethod !== "card" || (
+    formData.cardNumber?.trim() && 
+    formData.cardExpiry?.trim() && 
+    formData.cardCvc?.trim()
+  );
+
+  // Overall checkout readiness
+  const canCheckout = allPickupTimesSelected && isContactInfoComplete && isCardInfoComplete;
 
   const handleInputChange = (e) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -98,77 +110,91 @@ export default function Checkout() {
   };
 
   const handleApplePay = async () => {
-    // Validate pickup times if pickup method is selected
-    if (deliveryMethod === "pickup" && !allPickupTimesSelected) {
+    // Validate pickup times
+    if (!allPickupTimesSelected) {
       alert("Please select pickup times for all items before proceeding.");
       return;
     }
 
-    setIsProcessing(true);
-    
-    setTimeout(async () => {
-      await processOrder("apple_pay");
-    }, 2000);
+    // Show allergen acknowledgment dialog
+    setPendingPaymentType("apple_pay");
+    setShowAllergenDialog(true);
   };
 
   const handleCardPayment = async (e) => {
     e.preventDefault();
     
-    // Validate pickup times if pickup method is selected
-    if (deliveryMethod === "pickup" && !allPickupTimesSelected) {
+    // Validate pickup times
+    if (!allPickupTimesSelected) {
       alert("Please select pickup times for all items before proceeding.");
       return;
     }
 
-    setIsProcessing(true);
+    // Show allergen acknowledgment dialog
+    setPendingPaymentType("credit_card");
+    setShowAllergenDialog(true);
+  };
 
+  const handleAllergenAcknowledge = async () => {
+    setShowAllergenDialog(false);
+    setIsProcessing(true);
+    
     setTimeout(async () => {
-      await processOrder("credit_card");
+      await processOrder(pendingPaymentType);
     }, 2000);
   };
 
   const processOrder = async (paymentType) => {
     try {
       const user = await base44.auth.me();
-      
-      // Double-check pickup times validation
-      if (deliveryMethod === "pickup") {
-        const missingPickupTimes = refreshedCartItems.filter((item, idx) => !pickupTimes[idx]);
-        if (missingPickupTimes.length > 0) {
-          alert("Please select pickup times for all items before proceeding.");
-          setIsProcessing(false);
-          return;
-        }
-      }
-      
-      const deliveryInfo = deliveryMethod === "pickup" 
-        ? "Pickup at vendor location" 
-        : `${formData.address}, ${formData.city}, ${formData.state} ${formData.zipCode}`;
 
-      // Create order record
-      const orderData = {
-        customer_email: formData.email || user.email,
-        customer_name: formData.fullName || user.full_name,
-        customer_phone: formData.phone,
-        items: refreshedCartItems.map((item, idx) => ({
+      // Double-check pickup times validation
+      const missingPickupTimes = refreshedCartItems.filter((item, idx) => !pickupTimes[idx]);
+      if (missingPickupTimes.length > 0) {
+        alert("Please select pickup times for all items before proceeding.");
+        setIsProcessing(false);
+        return;
+      }
+
+      // Group items by vendor to create separate orders
+      const itemsByVendorForOrders = {};
+      refreshedCartItems.forEach((item, idx) => {
+        if (!itemsByVendorForOrders[item.vendor_name]) {
+          itemsByVendorForOrders[item.vendor_name] = [];
+        }
+        itemsByVendorForOrders[item.vendor_name].push({
           product_id: item.id,
           product_name: item.name,
           vendor_name: item.vendor_name,
           quantity: item.quantity,
           price: item.price,
           image_url: item.image_url,
-          selected_pickup_time: deliveryMethod === "pickup" ? pickupTimes[idx] : null
-        })),
-        subtotal: subtotal,
-        tax: tax,
-        total: total,
-        delivery_method: deliveryMethod,
-        delivery_info: deliveryInfo,
-        payment_method: paymentType,
-        status: "pending"
-      };
+          selected_pickup_time: pickupTimes[idx]
+        });
+      });
 
-      await base44.entities.Order.create(orderData);
+      // Create separate order for each vendor
+      for (const [vendorName, vendorItems] of Object.entries(itemsByVendorForOrders)) {
+        const vendorSubtotal = vendorItems.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+        const vendorTax = vendorSubtotal * 0.08;
+        const vendorTotal = vendorSubtotal + vendorTax;
+
+        const orderData = {
+          customer_email: formData.email || user.email,
+          customer_name: formData.fullName || user.full_name,
+          customer_phone: formData.phone,
+          items: vendorItems,
+          subtotal: vendorSubtotal,
+          tax: vendorTax,
+          total: vendorTotal,
+          delivery_method: "pickup",
+          delivery_info: "Pickup at vendor location",
+          payment_method: paymentType,
+          status: "pending"
+        };
+
+        await base44.entities.Order.create(orderData);
+      }
 
       // Deduct inventory for each product
       for (const item of refreshedCartItems) {
@@ -410,6 +436,43 @@ export default function Checkout() {
 
   return (
     <div className="min-h-screen py-8 px-4">
+      {/* Allergen Acknowledgment Dialog */}
+      <Dialog open={showAllergenDialog} onOpenChange={setShowAllergenDialog}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-amber-700">
+              <AlertTriangle className="w-5 h-5" />
+              Allergen & Ingredient Acknowledgment
+            </DialogTitle>
+          </DialogHeader>
+          <div className="py-4">
+            <p className="text-sm text-gray-700 leading-relaxed">
+              By placing this order, you acknowledge that you have reviewed the product description and labeling provided by the Seller, and you accept full responsibility for verifying whether the item contains any ingredients that may trigger your personal allergies or dietary restrictions.
+            </p>
+            <p className="text-sm text-gray-700 leading-relaxed mt-3">
+              Sellers are solely responsible for listing ingredients accurately, and Table Share LLC does not independently verify allergen information.
+            </p>
+            <p className="text-sm text-gray-700 leading-relaxed mt-3 font-medium">
+              If you have any questions regarding ingredients or potential allergens, you agree to contact the Seller prior to completing your purchase.
+            </p>
+          </div>
+          <DialogFooter className="flex gap-3 sm:gap-3">
+            <Button
+              variant="outline"
+              onClick={() => setShowAllergenDialog(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={handleAllergenAcknowledge}
+              className="bg-green-600 hover:bg-green-700"
+            >
+              I Acknowledge & Accept
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <div className="max-w-6xl mx-auto">
         <Link to={createPageUrl("Products")}>
           <Button variant="ghost" className="mb-6">
@@ -467,96 +530,8 @@ export default function Checkout() {
               </CardContent>
             </Card>
 
-            {/* Delivery Method */}
-            <Card>
-              <CardHeader>
-                <CardTitle>Delivery Method</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <RadioGroup value={deliveryMethod} onValueChange={setDeliveryMethod}>
-                  <div className="flex items-center space-x-3 p-4 border rounded-lg mb-3 cursor-pointer hover:bg-gray-50">
-                    <RadioGroupItem value="pickup" id="pickup" />
-                    <Label htmlFor="pickup" className="flex items-center gap-2 cursor-pointer flex-1">
-                      <Store className="w-5 h-5 text-green-600" />
-                      <div>
-                        <div className="font-medium">Pickup</div>
-                        <div className="text-sm text-gray-500">Pick up from vendor location</div>
-                      </div>
-                    </Label>
-                  </div>
-                  <div className="flex items-center space-x-3 p-4 border rounded-lg cursor-pointer hover:bg-gray-50">
-                    <RadioGroupItem value="delivery" id="delivery" />
-                    <Label htmlFor="delivery" className="flex items-center gap-2 cursor-pointer flex-1">
-                      <Truck className="w-5 h-5 text-green-600" />
-                      <div>
-                        <div className="font-medium">Delivery</div>
-                        <div className="text-sm text-gray-500">Deliver to your address</div>
-                      </div>
-                    </Label>
-                  </div>
-                </RadioGroup>
-              </CardContent>
-            </Card>
-
-            {/* Delivery Address - Only show if delivery is selected */}
-            {deliveryMethod === "delivery" && (
-              <Card>
-                <CardHeader>
-                  <CardTitle>Delivery Address</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <div>
-                    <Label htmlFor="address">Street Address</Label>
-                    <Input
-                      id="address"
-                      name="address"
-                      value={formData.address}
-                      onChange={handleInputChange}
-                      placeholder="123 Main St"
-                      required
-                    />
-                  </div>
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <Label htmlFor="city">City</Label>
-                      <Input
-                        id="city"
-                        name="city"
-                        value={formData.city}
-                        onChange={handleInputChange}
-                        placeholder="Athens"
-                        required
-                      />
-                    </div>
-                    <div>
-                      <Label htmlFor="state">State</Label>
-                      <Input
-                        id="state"
-                        name="state"
-                        value={formData.state}
-                        onChange={handleInputChange}
-                        placeholder="GA"
-                        required
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <Label htmlFor="zipCode">ZIP Code</Label>
-                    <Input
-                      id="zipCode"
-                      name="zipCode"
-                      value={formData.zipCode}
-                      onChange={handleInputChange}
-                      placeholder="30601"
-                      required
-                    />
-                  </div>
-                </CardContent>
-              </Card>
-            )}
-
             {/* Pickup Information */}
-            {deliveryMethod === "pickup" && (
+            {(
               <Card className="bg-green-50 border-green-200">
                 <CardContent className="pt-6">
                   <div className="flex items-start gap-3 mb-4">
@@ -602,21 +577,21 @@ export default function Checkout() {
                                   Required
                                 </Badge>
                               )}
-                            </div>
-                            
-                            <PickupTimeSelector
+                              </div>
+
+                              <PickupTimeSelector
                               item={item}
                               selectedTime={pickupTimes[index]}
                               onSelectTime={(time) => handlePickupTimeChange(index, time)}
-                            />
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            )}
+                              />
+                              </div>
+                              ))}
+                              </div>
+                              </div>
+                              </div>
+                              </CardContent>
+                              </Card>
+                              )}
 
             {/* Payment Method */}
             <Card>
@@ -645,7 +620,7 @@ export default function Checkout() {
                   <div className="mt-6">
                     <Button
                       onClick={handleApplePay}
-                      disabled={isProcessing || (deliveryMethod === "pickup" && !allPickupTimesSelected)}
+                      disabled={isProcessing || !canCheckout}
                       className="w-full bg-black hover:bg-gray-800 text-white py-6 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       {isProcessing ? (
@@ -666,9 +641,9 @@ export default function Checkout() {
                         </>
                       )}
                     </Button>
-                    {deliveryMethod === "pickup" && !allPickupTimesSelected && (
+                    {!canCheckout && (
                       <p className="text-xs text-red-600 mt-2 text-center">
-                        Select all pickup times to continue
+                        {!isContactInfoComplete ? "Please fill in all contact information above" : "Select all pickup times to continue"}
                       </p>
                     )}
                   </div>
@@ -713,7 +688,7 @@ export default function Checkout() {
                     </div>
                     <Button
                       type="submit"
-                      disabled={isProcessing || (deliveryMethod === "pickup" && !allPickupTimesSelected)}
+                      disabled={isProcessing || !canCheckout}
                       className="w-full bg-green-600 hover:bg-green-700 py-6 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       {isProcessing ? (
@@ -728,9 +703,9 @@ export default function Checkout() {
                         </>
                       )}
                     </Button>
-                    {deliveryMethod === "pickup" && !allPickupTimesSelected && (
+                    {!canCheckout && (
                       <p className="text-xs text-red-600 text-center">
-                        Select all pickup times to continue
+                        {!isContactInfoComplete ? "Please fill in all contact information" : !isCardInfoComplete ? "Please fill in all card details" : "Select all pickup times to continue"}
                       </p>
                     )}
                   </form>
@@ -758,7 +733,7 @@ export default function Checkout() {
                         <p className="font-medium text-gray-900">{item.name}</p>
                         <p className="text-gray-500">{item.vendor_name}</p>
                         <p className="text-gray-500">Qty: {item.quantity}</p>
-                        {deliveryMethod === "pickup" && pickupTimes[index] && (
+                        {pickupTimes[index] && (
                           <p className="text-xs text-gray-500">Pickup: {pickupTimes[index]}</p>
                         )}
                       </div>

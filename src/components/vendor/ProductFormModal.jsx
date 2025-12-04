@@ -7,14 +7,32 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Upload, Loader2, X, AlertCircle } from "lucide-react";
+import { Upload, Loader2, X, AlertCircle, CheckCircle2 } from "lucide-react";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import AvailabilityScheduler from "./AvailabilityScheduler";
 
 const DIETARY_OPTIONS = ["Vegan", "Vegetarian", "Gluten-free", "Dairy-free", "Nut-free", "Keto", "Paleo", "Organic"];
 
+// Filter out past dates from availability schedule
+function filterPastDates(schedule) {
+  if (!schedule || !Array.isArray(schedule)) return [];
+  
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  
+  return schedule.filter(slot => {
+    if (!slot.date) return false;
+    const slotDate = new Date(slot.date + 'T00:00:00');
+    return !isNaN(slotDate.getTime()) && slotDate >= today;
+  });
+}
+
 export default function ProductFormModal({ vendor, product, onClose }) {
   // Check if product has invalid availability data (missing date fields)
   const hasInvalidAvailability = product?.availability_schedule?.some(slot => !slot.date);
+  
+  // Filter out past dates from existing product availability
+  const filteredAvailability = hasInvalidAvailability ? [] : filterPastDates(product?.availability_schedule);
   
   const [formData, setFormData] = useState({
     name: "",
@@ -22,6 +40,7 @@ export default function ProductFormModal({ vendor, product, onClose }) {
     price: "",
     unit: "",
     image_url: "",
+    image_urls: [],
     in_stock: true,
     inventory_quantity: 0,
     badges: [],
@@ -33,11 +52,16 @@ export default function ProductFormModal({ vendor, product, onClose }) {
     vendor_zipcode: vendor.zipcode,
     location: vendor.city || "",
     ...product,
-    // Clear invalid availability schedule if it exists
-    availability_schedule: hasInvalidAvailability ? [] : (product?.availability_schedule || [])
+    // Clear invalid availability schedule or filter out past dates
+    availability_schedule: filteredAvailability,
+    // Ensure image_urls is an array
+    image_urls: product?.image_urls || []
   });
   const [uploadingImage, setUploadingImage] = useState(false);
   const [categorizing, setCategorizing] = useState(false);
+  const [productTypeConfirmed, setProductTypeConfirmed] = useState(!!product); // Auto-confirm for editing existing products
+  const [licenseConfirmed, setLicenseConfirmed] = useState(!!product); // Auto-confirm for editing existing products
+  const [tosConfirmed, setTosConfirmed] = useState(!!product); // Auto-confirm for editing existing products
 
   const queryClient = useQueryClient();
 
@@ -148,7 +172,7 @@ Return ONLY the category name as a string.`,
     setFormData({ ...formData, [name]: value });
   };
 
-  const handleImageUpload = async (e) => {
+  const handleImageUpload = async (e, isPrimary = true) => {
     const file = e.target.files[0];
     if (!file) return;
 
@@ -165,13 +189,27 @@ Return ONLY the category name as a string.`,
     setUploadingImage(true);
     try {
       const { file_url } = await base44.integrations.Core.UploadFile({ file });
-      setFormData({ ...formData, image_url: file_url });
+      if (isPrimary) {
+        setFormData({ ...formData, image_url: file_url });
+      } else {
+        setFormData({ 
+          ...formData, 
+          image_urls: [...(formData.image_urls || []), file_url] 
+        });
+      }
     } catch (error) {
       console.error("Error uploading image:", error);
       alert("Failed to upload image. Please try again.");
     } finally {
       setUploadingImage(false);
     }
+  };
+
+  const removeAdditionalImage = (indexToRemove) => {
+    setFormData({
+      ...formData,
+      image_urls: formData.image_urls.filter((_, idx) => idx !== indexToRemove)
+    });
   };
 
   const toggleDietaryBadge = (badge) => {
@@ -210,6 +248,7 @@ Return ONLY the category name as a string.`,
       in_stock: inventoryQty > 0,
       badges: formData.badges || [],
       availability_schedule: formData.availability_schedule || [],
+      image_urls: formData.image_urls || [],
       vendor_name: vendor.name,
       vendor_logo_url: vendor.logo_url,
       vendor_city: vendor.city,
@@ -253,55 +292,191 @@ Return ONLY the category name as a string.`,
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4 mt-4">
+          {/* Product Type Confirmation - Only for new products */}
+          {!product && (
+            <div className={`border-2 rounded-lg p-4 ${productTypeConfirmed ? 'bg-green-50 border-green-300' : 'bg-amber-50 border-amber-300'}`}>
+              <Label className="text-base font-medium text-gray-900 mb-3 block">
+                Product Type Confirmation *
+              </Label>
+              <RadioGroup
+                value={productTypeConfirmed ? "confirmed" : ""}
+                onValueChange={(value) => setProductTypeConfirmed(value === "confirmed")}
+              >
+                <div className="flex items-start space-x-3 p-3 bg-white rounded-lg border border-gray-200">
+                  <RadioGroupItem value="confirmed" id="product-type-confirm" className="mt-0.5" />
+                  <Label htmlFor="product-type-confirm" className="cursor-pointer flex-1">
+                    <span className="font-medium text-gray-900">I am selling cottage food, farm products, or prepared goods.</span>
+                    <p className="text-sm text-gray-600 mt-1">
+                      By selecting this, you confirm that your product complies with local food safety regulations.
+                    </p>
+                  </Label>
+                </div>
+              </RadioGroup>
+              {productTypeConfirmed && (
+                <div className="flex items-center gap-2 mt-3 text-green-700">
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span className="text-sm font-medium">Product type confirmed</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Business License Confirmation - Only for new products */}
+          {!product && (
+            <div className={`border-2 rounded-lg p-4 ${licenseConfirmed ? 'bg-green-50 border-green-300' : 'bg-amber-50 border-amber-300'}`}>
+              <Label className="text-base font-medium text-gray-900 mb-3 block">
+                Business License Confirmation *
+              </Label>
+              <RadioGroup
+                value={licenseConfirmed ? "confirmed" : ""}
+                onValueChange={(value) => setLicenseConfirmed(value === "confirmed")}
+              >
+                <div className="flex items-start space-x-3 p-3 bg-white rounded-lg border border-gray-200">
+                  <RadioGroupItem value="confirmed" id="license-confirm" className="mt-0.5" />
+                  <Label htmlFor="license-confirm" className="cursor-pointer flex-1">
+                    <span className="font-medium text-gray-900">I confirm I hold any required county business licenses.</span>
+                    <p className="text-sm text-gray-600 mt-1">
+                      By selecting this, you confirm that you have obtained all necessary business licenses for your area.
+                    </p>
+                  </Label>
+                </div>
+              </RadioGroup>
+              {licenseConfirmed && (
+                <div className="flex items-center gap-2 mt-3 text-green-700">
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span className="text-sm font-medium">License confirmed</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Terms of Service Confirmation - Only for new products */}
+          {!product && (
+            <div className={`border-2 rounded-lg p-4 ${tosConfirmed ? 'bg-green-50 border-green-300' : 'bg-amber-50 border-amber-300'}`}>
+              <Label className="text-base font-medium text-gray-900 mb-3 block">
+                Terms of Service Confirmation *
+              </Label>
+              <RadioGroup
+                value={tosConfirmed ? "confirmed" : ""}
+                onValueChange={(value) => setTosConfirmed(value === "confirmed")}
+              >
+                <div className="flex items-start space-x-3 p-3 bg-white rounded-lg border border-gray-200">
+                  <RadioGroupItem value="confirmed" id="tos-confirm" className="mt-0.5" />
+                  <Label htmlFor="tos-confirm" className="cursor-pointer flex-1">
+                    <span className="font-medium text-gray-900">I confirm I am complying with the Terms of Service.</span>
+                  </Label>
+                </div>
+              </RadioGroup>
+              {tosConfirmed && (
+                <div className="flex items-center gap-2 mt-3 text-green-700">
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span className="text-sm font-medium">Terms of Service confirmed</span>
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {/* Column 1 */}
             <div className="space-y-4">
-              {/* Product Image */}
-              <div className="space-y-2">
-                <Label>Product Image</Label>
-                <div className="flex items-center gap-4">
-                  {formData.image_url ? (
-                    <div className="relative">
-                      <img
-                        src={formData.image_url}
-                        alt="Product preview"
-                        className="w-32 h-32 rounded-lg object-cover border-2 border-green-200"
+              {/* Product Images */}
+              <div className="space-y-3">
+                <Label>Product Images</Label>
+                
+                {/* Primary Image */}
+                <div>
+                  <p className="text-xs text-gray-500 mb-2">Primary Image (shown first)</p>
+                  <div className="flex items-center gap-4">
+                    {formData.image_url ? (
+                      <div className="relative">
+                        <img
+                          src={formData.image_url}
+                          alt="Product preview"
+                          className="w-24 h-24 rounded-lg object-cover border-2 border-green-200"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setFormData({ ...formData, image_url: "" })}
+                          className="absolute -top-2 -right-2 w-6 h-6 bg-red-500 hover:bg-red-600 text-white rounded-full flex items-center justify-center"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="w-24 h-24 bg-gray-100 rounded-lg flex items-center justify-center">
+                        <Upload className="w-6 h-6 text-gray-400" />
+                      </div>
+                    )}
+                    <label className="cursor-pointer">
+                      <div className="flex items-center gap-2 px-3 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg transition-colors text-sm">
+                        {uploadingImage ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            <span>Uploading...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Upload className="w-4 h-4" />
+                            <span>{formData.image_url ? 'Change' : 'Upload'}</span>
+                          </>
+                        )}
+                      </div>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => handleImageUpload(e, true)}
+                        className="hidden"
+                        disabled={uploadingImage}
                       />
-                      <button
-                        type="button"
-                        onClick={() => setFormData({ ...formData, image_url: "" })}
-                        className="absolute -top-2 -right-2 w-6 h-6 bg-red-500 hover:bg-red-600 text-white rounded-full flex items-center justify-center"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="w-32 h-32 bg-gray-100 rounded-lg flex items-center justify-center">
-                      <Upload className="w-8 h-8 text-gray-400" />
-                    </div>
-                  )}
-                  <label className="cursor-pointer">
-                    <div className="flex items-center gap-2 px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg transition-colors">
-                      {uploadingImage ? (
-                        <>
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                          <span>Uploading...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Upload className="w-4 h-4" />
-                          <span>Upload Image</span>
-                        </>
-                      )}
-                    </div>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handleImageUpload}
-                      className="hidden"
-                      disabled={uploadingImage}
-                    />
-                  </label>
+                    </label>
+                  </div>
+                </div>
+
+                {/* Additional Images */}
+                <div>
+                  <p className="text-xs text-gray-500 mb-2">Additional Images (optional)</p>
+                  <div className="flex flex-wrap gap-2">
+                    {(formData.image_urls || []).map((url, idx) => (
+                      <div key={idx} className="relative">
+                        <img
+                          src={url}
+                          alt={`Product image ${idx + 2}`}
+                          className="w-20 h-20 rounded-lg object-cover border border-gray-200"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => removeAdditionalImage(idx)}
+                          className="absolute -top-2 -right-2 w-5 h-5 bg-red-500 hover:bg-red-600 text-white rounded-full flex items-center justify-center"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))}
+                    {(formData.image_urls || []).length < 5 && (
+                      <label className="cursor-pointer">
+                        <div className="w-20 h-20 bg-gray-100 hover:bg-gray-200 rounded-lg flex flex-col items-center justify-center transition-colors border-2 border-dashed border-gray-300">
+                          {uploadingImage ? (
+                            <Loader2 className="w-5 h-5 animate-spin text-gray-400" />
+                          ) : (
+                            <>
+                              <Upload className="w-5 h-5 text-gray-400" />
+                              <span className="text-[10px] text-gray-500 mt-1">Add</span>
+                            </>
+                          )}
+                        </div>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => handleImageUpload(e, false)}
+                          className="hidden"
+                          disabled={uploadingImage}
+                        />
+                      </label>
+                    )}
+                  </div>
+                  <p className="text-xs text-gray-400 mt-1">
+                    Up to 5 additional images
+                  </p>
                 </div>
               </div>
 
@@ -500,6 +675,23 @@ Return ONLY the category name as a string.`,
             </p>
           </div>
 
+          {/* Learn More Link - Only for new products */}
+          {!product && (
+            <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+              <p className="text-sm text-blue-900">
+                Learn more about local laws at{" "}
+                <a 
+                  href="https://www.tn.gov/agriculture/consumers/food-safety/tennessee-food-freedom-act.html"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-blue-600 hover:text-blue-800 underline font-medium"
+                >
+                  Tennessee Food Freedom Act
+                </a>
+              </p>
+            </div>
+          )}
+
           {/* Action Buttons */}
           <div className="flex gap-3 pt-4">
             <Button
@@ -513,7 +705,7 @@ Return ONLY the category name as a string.`,
             </Button>
             <Button
               type="submit"
-              disabled={isSubmitting}
+              disabled={isSubmitting || (!product && (!productTypeConfirmed || !licenseConfirmed || !tosConfirmed))}
               className="flex-1 bg-green-600 hover:bg-green-700"
             >
               {isSubmitting ? (

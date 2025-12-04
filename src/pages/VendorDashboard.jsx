@@ -7,11 +7,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Store, Package, Plus, Edit, Trash2, Loader2, AlertCircle, Camera, Save, X, ShoppingBag, CheckCircle, ChevronDown, ChevronRight } from "lucide-react";
+import { Store, Package, Plus, Edit, Trash2, Loader2, AlertCircle, Camera, Save, X, ShoppingBag, CheckCircle, ChevronDown, ChevronRight, DollarSign, TrendingUp, Star, MessageSquare, Printer } from "lucide-react";
 import { motion } from "framer-motion";
 import { Link } from "react-router-dom";
 import { createPageUrl } from "@/utils";
 import ProductFormModal from "../components/vendor/ProductFormModal";
+import ProductLabelModal from "../components/vendor/ProductLabelModal";
 
 // Helper function to check if product has valid pickup availability
 function hasValidPickupAvailability(product) {
@@ -44,6 +45,9 @@ export default function VendorDashboard() {
   const [editedVendor, setEditedVendor] = useState(null);
   const [activeOrderTab, setActiveOrderTab] = useState("open");
   const [ordersExpanded, setOrdersExpanded] = useState(false);
+  const [productsExpanded, setProductsExpanded] = useState(true);
+  const [reviewsExpanded, setReviewsExpanded] = useState(false);
+  const [labelProduct, setLabelProduct] = useState(null);
   
   const queryClient = useQueryClient();
 
@@ -99,9 +103,18 @@ export default function VendorDashboard() {
     initialData: [],
   });
 
-  // Split orders into open and fulfilled
-  const openOrders = allOrders ? allOrders.filter(order => order.status !== 'completed') : [];
-  const fulfilledOrders = allOrders ? allOrders.filter(order => order.status === 'completed') : [];
+  // Split orders into open and fulfilled (cancelled orders go to fulfilled)
+  const openOrders = allOrders ? allOrders.filter(order => order.status !== 'completed' && order.status !== 'cancelled') : [];
+  const fulfilledOrders = allOrders ? allOrders.filter(order => order.status === 'completed' || order.status === 'cancelled') : [];
+
+  // Get reviews (orders with ratings)
+  const vendorReviews = allOrders ? allOrders.filter(order => 
+    order.rating && order.status === 'completed'
+  ) : [];
+
+  const averageRating = vendorReviews.length > 0 
+    ? vendorReviews.reduce((sum, order) => sum + order.rating, 0) / vendorReviews.length 
+    : 0;
 
   // Mark orders as viewed when expanded
   useEffect(() => {
@@ -332,7 +345,11 @@ export default function VendorDashboard() {
                 })}
               </p>
             </div>
-            <Badge className={order.status === 'completed' ? 'bg-green-100 text-green-700' : 'bg-blue-100 text-blue-700'}>
+            <Badge className={
+              order.status === 'completed' ? 'bg-green-100 text-green-700' : 
+              order.status === 'cancelled' ? 'bg-red-100 text-red-700' : 
+              'bg-blue-100 text-blue-700'
+            }>
               {order.status.charAt(0).toUpperCase() + order.status.slice(1)}
             </Badge>
           </div>
@@ -584,12 +601,18 @@ export default function VendorDashboard() {
                   </div>
                   
                   <div className="flex-1 mt-8 md:mt-0">
-                    <div className="flex items-center gap-3 mb-2">
-                      <h1 className="text-3xl font-bold text-gray-900">{myVendor.name}</h1>
-                      <Badge className={myVendor.approved ? "bg-green-100 text-green-700" : "bg-amber-100 text-amber-700"}>
-                        {myVendor.approved ? "Approved" : "Pending Approval"}
-                      </Badge>
-                    </div>
+                    <div className="flex items-center gap-3 mb-2 flex-wrap">
+                                                <h1 className="text-3xl font-bold text-gray-900">{myVendor.name}</h1>
+                                                <Badge className={myVendor.approved ? "bg-green-100 text-green-700" : "bg-amber-100 text-amber-700"}>
+                                                  {myVendor.approved ? "Approved" : "Pending Approval"}
+                                                </Badge>
+                                                {vendorReviews.length > 0 && (
+                                                  <Badge className="bg-amber-100 text-amber-700 flex items-center gap-1">
+                                                    <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
+                                                    {averageRating.toFixed(1)} ({vendorReviews.length})
+                                                  </Badge>
+                                                )}
+                                              </div>
                     <p className="text-gray-600 mb-2">{myVendor.description}</p>
                     <div className="flex flex-wrap gap-4 text-sm text-gray-500">
                       <span>📍 {myVendor.city}, {myVendor.state} {myVendor.zipcode}</span>
@@ -683,6 +706,19 @@ export default function VendorDashboard() {
                   >
                     Fulfilled Orders ({fulfilledOrders.length})
                   </button>
+                  <button
+                    onClick={() => setActiveOrderTab("earnings")}
+                    className={`px-4 py-2 font-medium transition-colors border-b-2 ${
+                      activeOrderTab === "earnings"
+                        ? "border-green-600 text-green-700"
+                        : "border-transparent text-gray-600 hover:text-gray-900"
+                    }`}
+                  >
+                    <span className="flex items-center gap-1">
+                      <DollarSign className="w-4 h-4" />
+                      Earnings
+                    </span>
+                  </button>
                 </div>
 
                 {/* Orders List */}
@@ -702,7 +738,7 @@ export default function VendorDashboard() {
                       ) : (
                         openOrders.map(order => renderOrderCard(order, true))
                       )
-                    ) : (
+                    ) : activeOrderTab === "fulfilled" ? (
                       fulfilledOrders.length === 0 ? (
                         <div className="text-center py-12">
                           <CheckCircle className="w-16 h-16 text-gray-300 mx-auto mb-4" />
@@ -712,43 +748,210 @@ export default function VendorDashboard() {
                       ) : (
                         fulfilledOrders.map(order => renderOrderCard(order, false))
                       )
+                    ) : (
+                      // Earnings Tab
+                      (() => {
+                        const completedOrders = allOrders.filter(o => o.status === 'completed');
+                        const lifetimeEarnings = completedOrders.reduce((total, order) => {
+                          const vendorItems = order.items.filter(item => item.vendor_name === myVendor.name);
+                          return total + vendorItems.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+                        }, 0);
+                        
+                        const ordersByMonth = completedOrders.reduce((acc, order) => {
+                          const date = new Date(order.created_date);
+                          const monthKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+                          const monthLabel = date.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+                          
+                          if (!acc[monthKey]) {
+                            acc[monthKey] = { label: monthLabel, orders: [], total: 0 };
+                          }
+                          
+                          const vendorItems = order.items.filter(item => item.vendor_name === myVendor.name);
+                          const orderTotal = vendorItems.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+                          
+                          acc[monthKey].orders.push({ ...order, vendorTotal: orderTotal });
+                          acc[monthKey].total += orderTotal;
+                          
+                          return acc;
+                        }, {});
+                        
+                        const sortedMonths = Object.keys(ordersByMonth).sort().reverse();
+                        
+                        return (
+                          <div className="space-y-6">
+                            {/* Lifetime Earnings Summary */}
+                            <div className="bg-gradient-to-r from-green-600 to-green-700 rounded-xl p-6 text-white">
+                              <div className="flex items-center gap-3 mb-2">
+                                <TrendingUp className="w-8 h-8" />
+                                <span className="text-lg font-medium opacity-90">Lifetime Earnings</span>
+                              </div>
+                              <p className="text-4xl font-bold">${lifetimeEarnings.toFixed(2)}</p>
+                              <p className="text-sm opacity-80 mt-1">
+                                From {completedOrders.length} completed order{completedOrders.length !== 1 ? 's' : ''}
+                              </p>
+                            </div>
+                            
+                            {/* Monthly Breakdown */}
+                            {sortedMonths.length === 0 ? (
+                              <div className="text-center py-12">
+                                <DollarSign className="w-16 h-16 text-gray-300 mx-auto mb-4" />
+                                <h3 className="text-lg font-semibold text-gray-900 mb-2">No Earnings Yet</h3>
+                                <p className="text-gray-600">Complete orders to start earning</p>
+                              </div>
+                            ) : (
+                              <div className="space-y-4">
+                                <h3 className="font-semibold text-gray-900">Monthly Breakdown</h3>
+                                {sortedMonths.map(monthKey => {
+                                  const monthData = ordersByMonth[monthKey];
+                                  return (
+                                    <div key={monthKey} className="border rounded-lg overflow-hidden">
+                                      <div className="bg-gray-50 px-4 py-3 flex items-center justify-between">
+                                        <span className="font-medium text-gray-900">{monthData.label}</span>
+                                        <span className="font-bold text-green-700">${monthData.total.toFixed(2)}</span>
+                                      </div>
+                                      <div className="divide-y">
+                                        {monthData.orders.map(order => (
+                                          <div key={order.id} className="px-4 py-3 flex items-center justify-between text-sm">
+                                            <div>
+                                              <p className="font-medium text-gray-900">Order #{order.id.slice(0, 8)}</p>
+                                              <p className="text-gray-500">
+                                                {new Date(order.created_date).toLocaleDateString('en-US', {
+                                                  month: 'short',
+                                                  day: 'numeric'
+                                                })}
+                                              </p>
+                                            </div>
+                                            <span className="font-semibold text-green-700">${order.vendorTotal.toFixed(2)}</span>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()
                     )}
                   </div>
                 )}
-              </CardContent>
-            )}
-          </Card>
+                                </CardContent>
+                              )}
+                            </Card>
 
-          <Card className="border-green-100">
-            <CardHeader>
-              <div className="flex items-center justify-between">
-                <div>
-                  <CardTitle className="flex items-center gap-2">
-                    <Package className="w-5 h-5 text-green-600" />
-                    My Products ({products.length})
-                    {productsWithIssues.length > 0 && (
-                      <Badge className="bg-amber-100 text-amber-700 border-amber-300">
-                        <AlertCircle className="w-3 h-3 mr-1" />
-                        {productsWithIssues.length} need attention
-                      </Badge>
-                    )}
-                  </CardTitle>
-                  <p className="text-sm text-gray-600 mt-1">
-                    Manage your product listings and inventory
-                  </p>
-                  {productsWithIssues.length > 0 && (
-                    <p className="text-xs text-amber-700 mt-1">
-                      ⚠️ Some products are in stock but have no valid pickup times set
-                    </p>
-                  )}
-                </div>
-                <Button onClick={handleAddProduct} className="bg-green-600 hover:bg-green-700">
-                  <Plus className="w-4 h-4 mr-2" />
-                  Add Product
-                </Button>
-              </div>
-            </CardHeader>
-            <CardContent>
+                            {/* Reviews Section */}
+                            {vendorReviews.length > 0 && (
+                              <Card className="border-amber-200 mb-6">
+                                <CardHeader 
+                                  className="cursor-pointer hover:bg-amber-50/50 transition-colors"
+                                  onClick={() => setReviewsExpanded(!reviewsExpanded)}
+                                >
+                                  <div className="flex items-center justify-between">
+                                    <div>
+                                      <CardTitle className="flex items-center gap-2">
+                                        <MessageSquare className="w-5 h-5 text-amber-500" />
+                                        Customer Reviews ({vendorReviews.length})
+                                        <div className="flex items-center gap-1 ml-2">
+                                          <Star className="w-4 h-4 fill-amber-400 text-amber-400" />
+                                          <span className="text-amber-700 font-semibold">{averageRating.toFixed(1)}</span>
+                                        </div>
+                                      </CardTitle>
+                                      <p className="text-sm text-gray-600 mt-1">
+                                        See what customers are saying about your products
+                                      </p>
+                                    </div>
+                                    <button className="p-2 hover:bg-amber-100 rounded-lg transition-colors">
+                                      {reviewsExpanded ? (
+                                        <ChevronDown className="w-5 h-5 text-gray-600" />
+                                      ) : (
+                                        <ChevronRight className="w-5 h-5 text-gray-600" />
+                                      )}
+                                    </button>
+                                  </div>
+                                </CardHeader>
+                                {reviewsExpanded && (
+                                  <CardContent>
+                                    <div className="space-y-4">
+                                      {vendorReviews.map((review) => (
+                                        <div key={review.id} className="border-b border-gray-100 pb-4 last:border-0 last:pb-0">
+                                          <div className="flex items-center gap-2 mb-2">
+                                            <div className="flex items-center gap-0.5">
+                                              {[1, 2, 3, 4, 5].map((star) => (
+                                                <Star
+                                                  key={star}
+                                                  className={`w-4 h-4 ${star <= review.rating ? 'fill-amber-400 text-amber-400' : 'text-gray-300'}`}
+                                                />
+                                              ))}
+                                            </div>
+                                            <span className="text-sm text-gray-500">
+                                              {new Date(review.created_date).toLocaleDateString('en-US', {
+                                                month: 'short',
+                                                day: 'numeric',
+                                                year: 'numeric'
+                                              })}
+                                            </span>
+                                          </div>
+                                          {review.rating_comment && (
+                                            <p className="text-gray-700 text-sm italic">"{review.rating_comment}"</p>
+                                          )}
+                                          <p className="text-xs text-gray-500 mt-1">
+                                            By {review.customer_name || 'Customer'}
+                                          </p>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  </CardContent>
+                                )}
+                              </Card>
+                            )}
+
+                            <Card className="border-green-100">
+                              <CardHeader 
+                                className="cursor-pointer hover:bg-gray-50 transition-colors"
+                                onClick={() => setProductsExpanded(!productsExpanded)}
+                            >
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex-1 min-w-0">
+                                    <CardTitle className="flex items-center gap-2 flex-wrap">
+                                      <Package className="w-5 h-5 text-green-600 flex-shrink-0" />
+                                      <span>My Products ({products.length})</span>
+                                      {productsWithIssues.length > 0 && (
+                                        <Badge className="bg-amber-100 text-amber-700 border-amber-300">
+                                          <AlertCircle className="w-3 h-3 mr-1" />
+                                          {productsWithIssues.length} need attention
+                                        </Badge>
+                                      )}
+                                    </CardTitle>
+                                    <p className="text-sm text-gray-600 mt-1 hidden sm:block">
+                                      Manage your product listings and inventory
+                                    </p>
+                                    {productsWithIssues.length > 0 && (
+                                      <p className="text-xs text-amber-700 mt-1 hidden sm:block">
+                                        ⚠️ Some products are in stock but have no valid pickup times set
+                                      </p>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-2 flex-shrink-0">
+                                    <Button 
+                                      onClick={(e) => { e.stopPropagation(); handleAddProduct(); }} 
+                                      className="bg-green-600 hover:bg-green-700"
+                                      size="sm"
+                                    >
+                                      <Plus className="w-4 h-4 sm:mr-2" />
+                                      <span className="hidden sm:inline">Add Product</span>
+                                    </Button>
+                                    <button className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
+                                      {productsExpanded ? (
+                                        <ChevronDown className="w-5 h-5 text-gray-600" />
+                                      ) : (
+                                        <ChevronRight className="w-5 h-5 text-gray-600" />
+                                      )}
+                                    </button>
+                                  </div>
+                                </div>
+                              </CardHeader>
+            {productsExpanded && <CardContent>
               {productsLoading ? (
                 <div className="flex items-center justify-center py-12">
                   <Loader2 className="w-8 h-8 animate-spin text-green-600" />
@@ -846,6 +1049,15 @@ export default function VendorDashboard() {
                             <Button
                               variant="outline"
                               size="sm"
+                              className="text-blue-600 hover:text-blue-700 hover:bg-blue-50"
+                              onClick={() => setLabelProduct(product)}
+                              title="Print Label"
+                            >
+                              <Printer className="w-4 h-4" />
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
                               className="text-red-600 hover:text-red-700 hover:bg-red-50"
                               onClick={() => handleDeleteProduct(product)}
                             >
@@ -858,7 +1070,7 @@ export default function VendorDashboard() {
                   })}
                 </div>
               )}
-            </CardContent>
+            </CardContent>}
           </Card>
         </motion.div>
       </div>
@@ -871,6 +1083,14 @@ export default function VendorDashboard() {
             setShowProductModal(false);
             setEditingProduct(null);
           }}
+        />
+      )}
+
+      {labelProduct && (
+        <ProductLabelModal
+          product={labelProduct}
+          vendor={myVendor}
+          onClose={() => setLabelProduct(null)}
         />
       )}
     </div>

@@ -1,4 +1,3 @@
-
 import React, { useState, useEffect } from "react";
 import { base44 } from "@/api/base44Client";
 import { useMutation, useQueryClient, useQuery } from "@tanstack/react-query";
@@ -9,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Slider } from "@/components/ui/slider";
-import { MapPin, Phone, Mail, User, Save, Loader2, LogOut, Navigation, RefreshCw, ShoppingBag } from "lucide-react";
+import { MapPin, Phone, Mail, User, Save, Loader2, LogOut, Navigation, RefreshCw, ShoppingBag, Calendar, Store } from "lucide-react";
 import { motion } from "framer-motion";
 import { Link } from "react-router-dom";
 import { createPageUrl } from "@/utils";
@@ -64,7 +63,7 @@ export default function Profile() {
     initialData: [], // Provide an initial empty array to prevent undefined issues
   });
 
-  const openOrders = orders.filter(o => o.status !== 'completed');
+  const openOrders = (orders || []).filter(o => o.status !== 'completed' && o.status !== 'cancelled');
 
   const updateUserMutation = useMutation({
     mutationFn: (data) => base44.auth.updateMe(data),
@@ -97,6 +96,7 @@ export default function Profile() {
       first_name: editedUser.first_name,
       middle_initial: editedUser.middle_initial,
       last_name: editedUser.last_name,
+      birthday: editedUser.birthday,
       phone: editedUser.phone,
       favorite_products: editedUser.favorite_products,
     };
@@ -337,6 +337,26 @@ export default function Profile() {
                   ) : (
                     <div className="text-gray-700 p-2 bg-gray-50 rounded text-sm">
                       {user?.last_name || "Not set"}
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-1">
+                  <Label htmlFor="birthday" className="text-xs flex items-center gap-1">
+                    <Calendar className="w-3 h-3" />
+                    Birthday
+                  </Label>
+                  {isEditing ? (
+                    <Input
+                      id="birthday"
+                      type="date"
+                      value={editedUser?.birthday || ""}
+                      onChange={(e) => setEditedUser({ ...editedUser, birthday: e.target.value })}
+                      className="border-green-200 focus:border-green-400 h-9 text-sm"
+                    />
+                  ) : (
+                    <div className="text-gray-700 p-2 bg-gray-50 rounded text-sm">
+                      {user?.birthday ? new Date(user.birthday + 'T00:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : "Not set"}
                     </div>
                   )}
                 </div>
@@ -601,6 +621,18 @@ export default function Profile() {
                 <Button className="w-full bg-gradient-to-r from-green-600 to-green-700 hover:from-green-700 hover:to-green-800 h-10">
                   <ShoppingBag className="w-4 h-4 mr-2" />
                   View Order History
+                </Button>
+              </Link>
+            </CardContent>
+          </Card>
+
+          {/* Become a Vendor Link */}
+          <Card className="border-amber-100 mb-4">
+            <CardContent className="py-4">
+              <Link to={createPageUrl("VendorSignup")}>
+                <Button variant="outline" className="w-full border-amber-300 text-amber-700 hover:bg-amber-50 hover:text-amber-800 h-10">
+                  <Store className="w-4 h-4 mr-2" />
+                  Create a Vendor Store
                 </Button>
               </Link>
             </CardContent>

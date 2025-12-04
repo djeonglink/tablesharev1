@@ -26,7 +26,17 @@ export default function AvailabilityScheduler({ schedule = [], onChange }) {
 
   useEffect(() => {
     console.log('AvailabilityScheduler - prop schedule changed:', schedule);
-    setSelectedSlots(schedule);
+    // Filter out past dates from schedule
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    
+    const filteredSchedule = schedule.filter(slot => {
+      if (!slot.date) return false;
+      const slotDate = new Date(slot.date + 'T00:00:00');
+      return !isNaN(slotDate.getTime()) && slotDate >= today;
+    });
+    
+    setSelectedSlots(filteredSchedule);
   }, [schedule]);
 
   // Get days in month, but only show days starting from today

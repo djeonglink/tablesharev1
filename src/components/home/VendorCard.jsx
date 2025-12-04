@@ -1,16 +1,61 @@
 import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import { createPageUrl } from "@/utils";
-import { Store, ChevronLeft, ChevronRight, MapPin, ShoppingBag, ShoppingCart } from "lucide-react";
+import { Store, ChevronLeft, ChevronRight, MapPin, ShoppingBag, ShoppingCart, Star } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useCart } from "../cart/CartContext";
+import { base44 } from "@/api/base44Client";
+import { useQuery } from "@tanstack/react-query";
+
+// Filter products to only those with valid future pickup availability
+function hasValidPickupAvailability(product) {
+  const schedule = product.availability_schedule || [];
+  if (schedule.length === 0) return false;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return schedule.some(slot => {
+    if (!slot.date) return false;
+    const slotDate = new Date(slot.date + 'T00:00:00');
+    return !isNaN(slotDate.getTime()) && slotDate >= today;
+  });
+}
 
 export default function VendorCard({ vendor, index }) {
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
-  const { addToCart, cartItems } = useCart();
-  const products = vendor.products || [];
+  const [showDetailModal, setShowDetailModal] = useState(false);
+  const [modalImageIndex, setModalImageIndex] = useState(0);
+  const { addToCart, cartItems, updateQuantity, removeFromCart } = useCart();
+  
+  // Fetch orders to calculate product order counts
+  const { data: orders = [] } = useQuery({
+    queryKey: ['orders-for-bestseller'],
+    queryFn: () => base44.entities.Order.filter({ status: 'completed' }),
+    staleTime: 5 * 60 * 1000, // Cache for 5 minutes
+  });
+  
+  const allProducts = vendor.products || [];
+  const filteredProducts = allProducts.filter(hasValidPickupAvailability);
+  
+  // Calculate order count for each product
+  const getProductOrderCount = (productId) => {
+    return orders.reduce((count, order) => {
+      const orderItems = order.items || [];
+      const productInOrder = orderItems.find(item => item.product_id === productId);
+      return count + (productInOrder ? productInOrder.quantity || 1 : 0);
+    }, 0);
+  };
+  
+  // Sort by order count (top selling) - highest orders first
+  const products = [...filteredProducts].sort((a, b) => getProductOrderCount(b.id) - getProductOrderCount(a.id));
+  
+  // Don't render the card if no products have valid availability
+  if (products.length === 0) return null;
+  
+  // Check if current product is the best seller (first product after sorting, with orders > 0)
+  const isBestSeller = (productIndex) => productIndex === 0 && getProductOrderCount(products[0]?.id) > 0;
 
   const nextImage = (e) => {
     e.preventDefault();
@@ -46,6 +91,14 @@ export default function VendorCard({ vendor, index }) {
   const availableInventory = currentProduct?.inventory_quantity || 0;
   const canAddMore = currentCartQuantity < availableInventory;
   const isOutOfStock = availableInventory === 0;
+
+  // Check if product is available today
+  const isAvailableToday = (() => {
+    if (!currentProduct?.availability_schedule) return false;
+    const today = new Date();
+    const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+    return currentProduct.availability_schedule.some(slot => slot.date === todayStr);
+  })();
 
   return (
     <motion.div
@@ -149,6 +202,24 @@ export default function VendorCard({ vendor, index }) {
                 </Badge>
               </div>
             )}
+
+            {/* Best Seller Badge */}
+            {currentProduct && !isOutOfStock && isBestSeller(currentImageIndex) && (
+              <div className="absolute top-8 md:top-14 left-1.5 md:left-3 z-10">
+                <Badge className="bg-amber-100 text-amber-700 border border-amber-200 font-medium px-1.5 py-0.5 md:px-3 md:py-1 shadow-lg text-[10px] md:text-xs">
+                  ⭐ Best Seller
+                </Badge>
+              </div>
+            )}
+
+            {/* Available Today Badge */}
+            {currentProduct && !isOutOfStock && !isBestSeller(currentImageIndex) && isAvailableToday && (
+              <div className="absolute top-8 md:top-14 left-1.5 md:left-3 z-10">
+                <Badge className="bg-green-100 text-green-700 border border-green-200 font-medium px-1.5 py-0.5 md:px-3 md:py-1 shadow-lg text-[10px] md:text-xs">
+                  Available Today!
+                </Badge>
+              </div>
+            )}
           </div>
         </Link>
 
@@ -188,7 +259,10 @@ export default function VendorCard({ vendor, index }) {
           {/* Current Product Info */}
           {currentProduct && (
             <div className="border-t border-gray-100 pt-1.5 md:pt-3">
-              <h4 className="font-semibold text-gray-900 mb-1 md:mb-2 line-clamp-2 text-xs md:text-base">
+              <h4 
+                className="font-semibold text-gray-900 mb-1 md:mb-2 line-clamp-2 text-xs md:text-base cursor-pointer hover:text-green-700 hover:underline transition-colors"
+                onClick={() => setShowDetailModal(true)}
+              >
                 {currentProduct.name}
               </h4>
               
@@ -236,38 +310,51 @@ export default function VendorCard({ vendor, index }) {
                 )}
               </div>
 
-              {/* Cart Status */}
-              {currentCartQuantity > 0 && (
-                <div className="mb-1.5 md:mb-3 bg-green-50 border border-green-200 rounded-md md:rounded-lg p-1 md:p-2">
-                  <p className="text-[9px] md:text-xs text-green-800 font-medium">
-                    {currentCartQuantity} in cart {!canAddMore && '(Max reached)'}
-                  </p>
-                </div>
-              )}
-
               {/* Action Buttons */}
               <div className="grid grid-cols-2 gap-1 md:gap-2">
-                <Button
-                  onClick={handleAddToCart}
-                  disabled={isOutOfStock || !canAddMore}
-                  className="bg-green-600 hover:bg-green-700 disabled:opacity-50 h-7 md:h-10 text-[10px] md:text-sm px-1.5 md:px-4"
-                >
-                  <ShoppingCart className="w-3 h-3 md:w-4 md:h-4 mr-0.5 md:mr-2" />
-                  <span className="hidden sm:inline">
-                    {isOutOfStock 
-                      ? 'Out of Stock' 
-                      : !canAddMore 
-                      ? 'Max Qty' 
-                      : 'Add to Cart'}
-                  </span>
-                  <span className="sm:hidden">
-                    {isOutOfStock 
-                      ? 'Out' 
-                      : !canAddMore 
-                      ? 'Max' 
-                      : 'Add'}
-                  </span>
-                </Button>
+                {currentCartQuantity > 0 ? (
+                  <div className="flex items-center justify-between gap-1">
+                    <Button
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if (currentCartQuantity > 1) {
+                          updateQuantity(currentProduct.id, currentCartQuantity - 1);
+                        } else {
+                          removeFromCart(currentProduct.id);
+                        }
+                      }}
+                      variant="outline"
+                      className="h-7 md:h-10 w-7 md:w-10 p-0 flex-shrink-0"
+                    >
+                      <span className="text-lg font-bold">−</span>
+                    </Button>
+                    <span className="text-xs md:text-sm font-semibold text-gray-900 min-w-[1.5rem] text-center">
+                      {currentCartQuantity}
+                    </span>
+                    <Button
+                      onClick={handleAddToCart}
+                      disabled={!canAddMore}
+                      className="h-7 md:h-10 w-7 md:w-10 p-0 bg-green-600 hover:bg-green-700 disabled:opacity-50 flex-shrink-0"
+                    >
+                      <span className="text-lg font-bold">+</span>
+                    </Button>
+                  </div>
+                ) : (
+                  <Button
+                    onClick={handleAddToCart}
+                    disabled={isOutOfStock}
+                    className="bg-green-600 hover:bg-green-700 disabled:opacity-50 h-7 md:h-10 text-[10px] md:text-sm px-1.5 md:px-4"
+                  >
+                    <ShoppingCart className="w-3 h-3 md:w-4 md:h-4 mr-0.5 md:mr-2" />
+                    <span className="hidden sm:inline">
+                      {isOutOfStock ? 'Out of Stock' : 'Add to Cart'}
+                    </span>
+                    <span className="sm:hidden">
+                      {isOutOfStock ? 'Out' : 'Add'}
+                    </span>
+                  </Button>
+                )}
                 <Link to={`${createPageUrl("Vendor")}?name=${encodeURIComponent(vendor.name)}`}>
                   <Button 
                     variant="outline"
@@ -283,6 +370,148 @@ export default function VendorCard({ vendor, index }) {
           )}
         </div>
       </div>
+
+      {/* Product Detail Modal */}
+      <Dialog open={showDetailModal} onOpenChange={(open) => {
+        setShowDetailModal(open);
+        if (!open) setModalImageIndex(0);
+      }}>
+        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="text-xl font-bold text-gray-900">
+              {currentProduct?.name}
+            </DialogTitle>
+          </DialogHeader>
+          
+          {currentProduct && (
+            <div className="space-y-4 mt-2">
+              {(() => {
+                const allImages = [
+                  currentProduct.image_url,
+                  ...(currentProduct.image_urls || [])
+                ].filter(Boolean);
+                
+                if (allImages.length === 0) return null;
+                
+                return (
+                  <div className="relative aspect-video rounded-lg overflow-hidden bg-gray-100">
+                    <img
+                      src={allImages[modalImageIndex]}
+                      alt={`${currentProduct.name} - Image ${modalImageIndex + 1}`}
+                      className="w-full h-full object-cover"
+                    />
+                    
+                    {allImages.length > 1 && (
+                      <>
+                        <button
+                          onClick={() => setModalImageIndex((prev) => (prev - 1 + allImages.length) % allImages.length)}
+                          className="absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 bg-white/90 hover:bg-white rounded-full flex items-center justify-center shadow-lg"
+                        >
+                          <ChevronLeft className="w-5 h-5 text-gray-800" />
+                        </button>
+                        <button
+                          onClick={() => setModalImageIndex((prev) => (prev + 1) % allImages.length)}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 bg-white/90 hover:bg-white rounded-full flex items-center justify-center shadow-lg"
+                        >
+                          <ChevronRight className="w-5 h-5 text-gray-800" />
+                        </button>
+                        <div className="absolute bottom-2 left-1/2 -translate-x-1/2 flex gap-1.5">
+                          {allImages.map((_, idx) => (
+                            <button
+                              key={idx}
+                              onClick={() => setModalImageIndex(idx)}
+                              className={`w-2 h-2 rounded-full transition-all ${
+                                idx === modalImageIndex ? "bg-white w-4" : "bg-white/60 hover:bg-white/80"
+                              }`}
+                            />
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })()}
+
+              <div className="flex items-center justify-between">
+                <Link 
+                  to={`${createPageUrl("Vendor")}?name=${encodeURIComponent(vendor.name)}`}
+                  className="text-sm text-green-600 hover:text-green-700 hover:underline font-medium"
+                  onClick={() => setShowDetailModal(false)}
+                >
+                  {vendor.name}
+                </Link>
+                <span className="text-lg font-bold text-green-700">
+                  ${currentProduct.price.toFixed(2)}
+                  {currentProduct.unit && <span className="text-sm font-normal text-gray-600 ml-1">/ {currentProduct.unit}</span>}
+                </span>
+              </div>
+
+              {currentProduct.description && (
+                <div className="bg-gray-50 rounded-lg p-4">
+                  <h4 className="text-sm font-semibold text-gray-900 mb-2">Description</h4>
+                  <p className="text-sm text-gray-700 leading-relaxed">
+                    {currentProduct.description}
+                  </p>
+                </div>
+              )}
+
+              {currentProduct.badges && currentProduct.badges.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {currentProduct.badges.map((badge, idx) => (
+                    <Badge 
+                      key={idx} 
+                      variant="outline" 
+                      className="text-xs bg-neutral-50 border-neutral-200 text-neutral-700"
+                    >
+                      {badge}
+                    </Badge>
+                  ))}
+                </div>
+              )}
+
+              {currentProduct.storage && (
+                <Badge variant="outline" className="text-xs bg-blue-50 border-blue-200 text-blue-700">
+                  Storage: {currentProduct.storage}
+                </Badge>
+              )}
+
+              <div className={`p-3 rounded-lg ${
+                isOutOfStock ? 'bg-red-50 border border-red-200' : 
+                availableInventory <= 5 ? 'bg-amber-50 border border-amber-200' : 
+                'bg-green-50 border border-green-200'
+              }`}>
+                <p className={`text-sm font-medium ${
+                  isOutOfStock ? 'text-red-700' : 
+                  availableInventory <= 5 ? 'text-amber-700' : 
+                  'text-green-700'
+                }`}>
+                  {isOutOfStock ? '❌ Out of Stock' : 
+                   availableInventory <= 5 ? `⚠️ Only ${availableInventory} left in stock` : 
+                   `✓ ${availableInventory} available`}
+                </p>
+              </div>
+
+              <Button
+                onClick={(e) => {
+                  handleAddToCart(e);
+                  if (!isOutOfStock && canAddMore) {
+                    setShowDetailModal(false);
+                  }
+                }}
+                disabled={isOutOfStock || !canAddMore}
+                className="w-full bg-green-600 hover:bg-green-700 disabled:opacity-50"
+              >
+                <ShoppingCart className="w-4 h-4 mr-2" />
+                {isOutOfStock 
+                  ? 'Out of Stock' 
+                  : !canAddMore 
+                  ? `Max Qty Reached (${availableInventory})` 
+                  : 'Add to Cart'}
+              </Button>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </motion.div>
   );
 }

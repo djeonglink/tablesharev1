@@ -1,9 +1,9 @@
 import React from "react";
 import { useCart } from "./CartContext";
 import { Link } from "react-router-dom";
+import { base44 } from "@/api/base44Client";
 import { createPageUrl } from "@/utils";
 import { useQuery } from "@tanstack/react-query";
-import { base44 } from "@/api/base44Client";
 import {
   Sheet,
   SheetContent,
@@ -14,15 +14,45 @@ import {
   SheetFooter,
 } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
-import { ShoppingCart, Plus, Minus, Trash2 } from "lucide-react";
+import { ShoppingCart, Plus, Minus, Trash2, AlertCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+
+// Helper to check if user is 18+
+function isUserOver18(birthday) {
+  if (!birthday) return false;
+  const birthDate = new Date(birthday + 'T00:00:00');
+  const today = new Date();
+  let age = today.getFullYear() - birthDate.getFullYear();
+  const monthDiff = today.getMonth() - birthDate.getMonth();
+  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birthDate.getDate())) {
+    age--;
+  }
+  return age >= 18;
+}
 
 export default function CartDrawer() {
   const { cartItems, removeFromCart, updateQuantity, getCartTotal, getCartCount, clearCart } = useCart();
   const [open, setOpen] = React.useState(false);
+  const [user, setUser] = React.useState(null);
+  const [userLoaded, setUserLoaded] = React.useState(false);
+
+  React.useEffect(() => {
+    const loadUser = async () => {
+      try {
+        const userData = await base44.auth.me();
+        setUser(userData);
+      } catch (error) {
+        console.log("User not logged in");
+      } finally {
+        setUserLoaded(true);
+      }
+    };
+    loadUser();
+  }, []);
 
   const cartCount = getCartCount();
   const cartTotal = getCartTotal();
+  const isOver18 = isUserOver18(user?.birthday);
 
   // Fetch current product inventory to validate cart quantities
   const { data: products } = useQuery({
@@ -167,9 +197,23 @@ export default function CartDrawer() {
                 </div>
 
                 <div className="w-full space-y-2">
-                  <Link to={createPageUrl("Checkout")} className="block w-full">
-                    <Button className="w-full bg-green-600 hover:bg-green-700 py-6 text-base" onClick={() => setOpen(false)}>
-                      Proceed to Checkout
+                  {!isOver18 && userLoaded && (
+                    <div className="bg-red-50 border border-red-200 rounded-lg p-3 mb-2">
+                      <p className="text-sm text-red-800 flex items-center gap-2">
+                        <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                        {!user?.birthday 
+                          ? "Please add your birthday in your profile to checkout. You must be 18+ to purchase."
+                          : "You must be 18 years or older to make purchases."
+                        }
+                      </p>
+                    </div>
+                  )}
+                  <Link to={isOver18 ? createPageUrl("Checkout") : createPageUrl("Profile")} className="block w-full">
+                    <Button 
+                      className={`w-full py-6 text-base ${isOver18 ? 'bg-green-600 hover:bg-green-700' : 'bg-gray-400 hover:bg-gray-500'}`} 
+                      onClick={() => setOpen(false)}
+                    >
+                      {isOver18 ? 'Proceed to Checkout' : 'Update Profile'}
                     </Button>
                   </Link>
                   <Button

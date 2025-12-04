@@ -1,4 +1,3 @@
-
 import React, { useState } from "react";
 import { base44 } from "@/api/base44Client";
 import { useMutation } from "@tanstack/react-query";
@@ -7,10 +6,23 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Upload, Loader2, CheckCircle } from "lucide-react";
+import { Upload, Loader2, CheckCircle, AlertCircle } from "lucide-react";
 import { motion } from "framer-motion";
 import { Link } from "react-router-dom";
 import { createPageUrl } from "@/utils";
+
+// Helper to check if user is 18+
+function isUserOver18(birthday) {
+  if (!birthday) return false;
+  const birthDate = new Date(birthday + 'T00:00:00');
+  const today = new Date();
+  let age = today.getFullYear() - birthDate.getFullYear();
+  const monthDiff = today.getMonth() - birthDate.getMonth();
+  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birthDate.getDate())) {
+    age--;
+  }
+  return age >= 18;
+}
 
 export default function VendorSignup() {
   const [formData, setFormData] = useState({
@@ -29,6 +41,24 @@ export default function VendorSignup() {
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [signupComplete, setSignupComplete] = useState(false);
   const [geolocating, setGeolocating] = useState(false);
+  const [user, setUser] = useState(null);
+  const [userLoaded, setUserLoaded] = useState(false);
+
+  React.useEffect(() => {
+    const loadUser = async () => {
+      try {
+        const userData = await base44.auth.me();
+        setUser(userData);
+      } catch (error) {
+        console.log("User not logged in");
+      } finally {
+        setUserLoaded(true);
+      }
+    };
+    loadUser();
+  }, []);
+
+  const isOver18 = isUserOver18(user?.birthday);
 
   const createVendorMutation = useMutation({
     mutationFn: async (data) => {
@@ -170,7 +200,31 @@ export default function VendorSignup() {
             </p>
           </div>
 
-          <Card className="border-green-100">
+          {!isOver18 && userLoaded && (
+            <Card className="border-red-200 bg-red-50 mb-6">
+              <CardContent className="py-6">
+                <div className="flex items-start gap-3">
+                  <AlertCircle className="w-6 h-6 text-red-600 flex-shrink-0" />
+                  <div>
+                    <h3 className="font-semibold text-red-800 mb-1">Age Verification Required</h3>
+                    <p className="text-sm text-red-700 mb-3">
+                      {!user?.birthday 
+                        ? "You must add your birthday to your profile to become a vendor. You must be 18 years or older."
+                        : "You must be 18 years or older to become a vendor on TableShare."
+                      }
+                    </p>
+                    <Link to={createPageUrl("Profile")}>
+                      <Button className="bg-red-600 hover:bg-red-700">
+                        Update Profile
+                      </Button>
+                    </Link>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          <Card className={`border-green-100 ${!isOver18 && userLoaded ? 'opacity-50 pointer-events-none' : ''}`}>
             <CardHeader>
               <CardTitle>Vendor Application</CardTitle>
               <CardDescription>
@@ -347,7 +401,7 @@ export default function VendorSignup() {
 
                 <Button
                   type="submit"
-                  disabled={createVendorMutation.isPending || geolocating}
+                  disabled={createVendorMutation.isPending || geolocating || !isOver18}
                   className="w-full bg-green-600 hover:bg-green-700 py-6 text-lg"
                 >
                   {createVendorMutation.isPending || geolocating ? (
